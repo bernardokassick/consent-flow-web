@@ -76,7 +76,8 @@
     line-height: 1.3;
 }
 
-.appointment-field input {
+.appointment-field input,
+.appointment-field textarea {
     width: 100%;
     height: 54px;
     padding: 0 16px;
@@ -91,7 +92,8 @@
         box-shadow 160ms ease;
 }
 
-.appointment-field input:focus {
+.appointment-field input:focus,
+.appointment-field textarea:focus {
     border-color: #9fc4ee;
     box-shadow: 0 0 0 3px rgb(159 196 238 / 28%);
 }
@@ -223,4 +225,13 @@
         align-items: stretch;
         flex-direction: column-reverse;
     }
+}
+
+.appointment-field textarea {
+    height: auto;
+    min-height: 120px;
+    padding: 14px 16px;
+    resize: vertical;
+    font-family: inherit;
+    line-height: 1.5;
 }

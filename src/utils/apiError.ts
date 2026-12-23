@@ -80,3 +80,19 @@ export function getApiErrorMessage(
 
     return fallbackMessage;
 }
+
+// PDF previews use responseType: "blob", including JSON validation failures.
+export async function decodeApiBlobError(error: unknown): Promise<void> {
+    if (!axios.isAxiosError(error) || !(error.response?.data instanceof Blob)) {
+        return;
+    }
+
+    try {
+        const data: unknown = JSON.parse(await error.response.data.text());
+        if (isApiErrorResponse(data)) {
+            error.response.data = data;
+        }
+    } catch {
+        // Preserve the original response and the existing fallback message.
+    }
+}

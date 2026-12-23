@@ -10,8 +10,17 @@ import { getDoctors } from "../../services/doctorService";
 import type { Doctor } from "../../types/Doctor";
 import type { PdfField, PdfFieldType } from "../../types/PdfField";
 import { getApiErrorMessage, isRequestCanceled } from "../../utils/apiError";
-import { formatCpf, formatMoney, formatPhone, isValidCpf } from "../../utils/masks";
+import {
+    formatCpf,
+    formatMoney,
+    formatPhone,
+    isValidCpf,
+    formatMeasurement,
+    formatMeasurementInput,
+} from "../../utils/masks";
+import { getChoiceFields, selectChoiceValue } from "../../utils/choiceFields";
 import { getContractFields, isContractField } from "../../utils/contractFields";
+import { getVisibleFields, retainCompanionValues } from "../../utils/companionFields";
 import "./AppointmentFillPage.css";
 
 const fieldOrders = {
@@ -23,17 +32,22 @@ const fieldOrders = {
         "patient_email",
         "patient_address",
         "patient_profession",
+        "patient_weight",
+        "patient_height",
+        "patient_health_plan",
     ],
     guardian: ["guardian_name", "guardian_cpf", "guardian_relationship"],
     doctor: ["doctor_specialty"],
     companion: [
         "companion_authorization",
         "companion_name",
+        "companion_cpf",
+        "companion_phone",
         "companion_relationship",
     ],
 };
 
-const groupedFieldPrefixes = ["patient_", "guardian_", "doctor_"];
+const groupedFieldPrefixes = ["patient_", "guardian_", "doctor_", "anamnese_", "companion_"];
 
 const signatureFieldKeys = new Set([
     "patient_signature",
@@ -53,9 +67,16 @@ const hiddenDoctorInputKeys = new Set([
     "doctor_crm",
     "doctor_signature",
 ]);
-const cpfFieldKeys = new Set(["patient_cpf", "guardian_cpf"]);
-const dateFieldKeys = new Set(["patient_birth_date", "signature_date"]);
+const cpfFieldKeys = new Set(["patient_cpf", "guardian_cpf", "companion_cpf"]);
+const dateFieldKeys = new Set([
+    "patient_birth_date", "signature_date", "anamnese_date",
+]);
+const measurementUnits: Record<string, "Kg" | "m" | undefined> = {
+    patient_weight: "Kg",
+    patient_height: "m",
+};
 const phoneFieldKeys = new Set([
+    "companion_phone",
     "patient_phone",
     "patient_emergency_contact",
 ]);
@@ -147,7 +168,7 @@ function getFieldClassName(field: PdfField) {
         "guardian_name",
     ]);
 
-    return fullWidthFields.has(field.key) || field.type === "SINGLE_CHOICE"
+    return fullWidthFields.has(field.key) || field.multiline || field.type === "SINGLE_CHOICE"
         ? "appointment-field full-width"
         : "appointment-field";
 }
@@ -182,17 +203,10 @@ function groupFieldsBySection(fields: PdfField[]): AppointmentFieldSection[] {
             ),
     );
     const companionFields = sortFieldsByPreferredOrder(
-        unsortedOtherFields.filter((field) =>
-            fieldOrders.companion.includes(field.key),
-        ),
+        renderableFields.filter((field) => field.key.startsWith("companion_")),
         fieldOrders.companion,
     );
-    const otherFields = [
-        ...companionFields,
-        ...unsortedOtherFields.filter(
-            (field) => !fieldOrders.companion.includes(field.key),
-        ),
-    ];
+    const otherFields = unsortedOtherFields;
 
     return [
         {
@@ -219,6 +233,18 @@ function groupFieldsBySection(fields: PdfField[]): AppointmentFieldSection[] {
         },
         {
             kind: "default" as const,
+            title: "Anamnese",
+            fields: renderableFields.filter((field) =>
+                field.key.startsWith("anamnese_"),
+            ),
+        },
+        {
+            kind: "default" as const,
+            title: "Informações do acompanhante",
+            fields: companionFields,
+        },
+        {
+            kind: "default" as const,
             title: "Outras informações",
             fields: otherFields,
         },
@@ -226,19 +252,6 @@ function groupFieldsBySection(fields: PdfField[]): AppointmentFieldSection[] {
         Boolean(
             section && (section.kind === "doctor" || section.fields.length > 0),
         ),
-    );
-}
-
-function getVisibleFields(fields: PdfField[], values: Record<string, string>) {
-    const hasCompanionAuthorization = fields.some(
-        (field) => field.key === companionAuthorizationKey,
-    );
-
-    return fields.filter(
-        (field) =>
-            !companionDetailFieldKeys.has(field.key) ||
-            (hasCompanionAuthorization &&
-                values[companionAuthorizationKey] === "authorized"),
     );
 }
 
@@ -338,10 +351,6 @@ function getFieldErrors(
     }
 
     if (values[companionAuthorizationKey] === "authorized") {
-        if (fieldKeys.has("companion_name") && !values.companion_name?.trim()) {
-            errors.companion_name = "Nome do acompanhante é obrigatório.";
-        }
-
         if (
             fieldKeys.has("companion_relationship") &&
             !values.companion_relationship?.trim()
@@ -451,20 +460,9 @@ export function AppointmentFillPage() {
 
     function updateSingleChoiceValue(field: string, value: string) {
         setValues((currentValues) => {
-            const nextValues = {
-                ...currentValues,
-                [field]: value,
-            };
+            const nextValues = selectChoiceValue(fields, currentValues, field, value);
 
-            if (
-                field === companionAuthorizationKey &&
-                value !== "authorized"
-            ) {
-                delete nextValues.companion_name;
-                delete nextValues.companion_relationship;
-            }
-
-            return nextValues;
+            return retainCompanionValues(nextValues, fields);
         });
     }
 
@@ -519,23 +517,40 @@ export function AppointmentFillPage() {
     }
 
     function renderField(field: PdfField) {
-        const fieldType = resolveFieldType(field);
+        const fieldType = field.key === "companion_name" ? "TEXT" : resolveFieldType(field);
+        const fieldLabel = field.key === "companion_name" ? "Nome do acompanhante" : field.label;
+        const measurementUnit = measurementUnits[field.key];
         const isRequiredField =
             requiredPatientFieldKeys.has(field.key) ||
             (values[companionAuthorizationKey] === "authorized" &&
-                companionDetailFieldKeys.has(field.key));
+                companionDetailFieldKeys.has(field.key) &&
+                field.key !== "companion_name");
         const fieldError = fieldErrors[field.key];
         const errorId = `appointment-field-${field.key}-error`;
 
         if (fieldType === "SINGLE_CHOICE") {
-            const choiceField =
-                singleChoiceFields[
-                    field.key as keyof typeof singleChoiceFields
-                ];
+            const members = getChoiceFields(field, fields);
+            // Only the first field renders the shared group.
+            if (members[0]?.key !== field.key) return null;
 
-            if (!choiceField) {
-                return null;
-            }
+            const legacyChoice = singleChoiceFields[field.key as keyof typeof singleChoiceFields];
+            const metadataOptions = members.flatMap((member) =>
+                (member.options ?? []).map((value) => ({
+                    key: member.key,
+                    label: member.group && member.options?.length === 1
+                        ? member.label
+                        : legacyChoice?.options.find((option) => option.value === value)?.label ?? value,
+                    value,
+                })),
+            );
+            const options = metadataOptions.length ? metadataOptions :
+                (legacyChoice?.options ?? []).map((option) => ({ ...option, key: field.key }));
+            if (!options.length) return null;
+
+            const question = field.group === "anamnese_care_setting"
+                ? "Tipo de atendimento"
+                : field.group ?? legacyChoice?.question ?? field.label;
+            const isRequiredChoice = field.key === companionAuthorizationKey;
 
             return (
                 <fieldset
@@ -545,23 +560,22 @@ export function AppointmentFillPage() {
                     key={field.key}
                 >
                     <legend>
-                        {choiceField.question}
-                        <span
-                            aria-hidden="true"
-                            className="appointment-required-marker"
-                        >
-                            {" *"}
-                        </span>
+                        {question}
+                        {isRequiredChoice ? (
+                            <span aria-hidden="true" className="appointment-required-marker">
+                                {" *"}
+                            </span>
+                        ) : null}
                     </legend>
                     <div className="appointment-choice-options">
-                        {choiceField.options.map((option) => (
-                            <label key={option.value}>
+                        {options.map((option) => (
+                            <label key={`${option.key}-${option.value}`}>
                                 <input
-                                    checked={values[field.key] === option.value}
-                                    name={`appointment-field-${field.key}`}
+                                    checked={values[option.key] === option.value}
+                                    name={`appointment-field-${field.group ?? field.key}`}
                                     onChange={() =>
                                         updateSingleChoiceValue(
-                                            field.key,
+                                            option.key,
                                             option.value,
                                         )
                                     }
@@ -583,10 +597,24 @@ export function AppointmentFillPage() {
 
         return (
             <div className={getFieldClassName(field)} key={field.key}>
-                {fieldType === "DATE" ? (
+                {field.multiline ? (
+                    <>
+                        <label htmlFor={`appointment-field-${field.key}`}>
+                            {fieldLabel}
+                        </label>
+                        <textarea
+                            id={`appointment-field-${field.key}`}
+                            rows={4}
+                            value={values[field.key] ?? ""}
+                            onChange={(event) =>
+                                updateFieldValue(field.key, event.target.value)
+                            }
+                        />
+                    </>
+                ) : fieldType === "DATE" ? (
                     <DateInput
                         id={`appointment-field-${field.key}`}
-                        label={field.label}
+                        label={fieldLabel}
                         maxDate={
                             field.key === "patient_birth_date"
                                 ? new Date()
@@ -598,7 +626,7 @@ export function AppointmentFillPage() {
                 ) : (
                     <>
                         <label htmlFor={`appointment-field-${field.key}`}>
-                            {field.label}
+                            {fieldLabel}
                             {isRequiredField ? (
                                 <span
                                     aria-hidden="true"
@@ -614,14 +642,20 @@ export function AppointmentFillPage() {
                             autoComplete={getAutoComplete(fieldType)}
                             className={fieldError ? "invalid" : undefined}
                             id={`appointment-field-${field.key}`}
-                            inputMode={getInputMode(fieldType)}
+                            inputMode={measurementUnit ? "decimal" : getInputMode(fieldType)}
+                            onBlur={() => {
+                                if (measurementUnit) {
+                                    updateFieldValue(field.key, formatMeasurement(
+                                        values[field.key] ?? "", measurementUnit,
+                                    ));
+                                }
+                            }}
                             onChange={(event) =>
                                 updateFieldValue(
                                     field.key,
-                                    formatFieldValue(
-                                        fieldType,
-                                        event.target.value,
-                                    ),
+                                    measurementUnit
+                                        ? formatMeasurementInput(event.target.value)
+                                        : formatFieldValue(fieldType, event.target.value),
                                 )
                             }
                             type={getInputType(fieldType)}

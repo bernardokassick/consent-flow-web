@@ -9,10 +9,28 @@ import { getPdfFields, getPdfTemplates } from "../../services/pdfService";
 import type { PdfTemplate } from "../../types/PdfTemplate";
 import { getApiErrorMessage, isRequestCanceled } from "../../utils/apiError";
 import { filterSignaturesForFields } from "../../utils/signatures";
+import { retainCompanionValues } from "../../utils/companionFields";
+import { filterTemplates } from "../../utils/templateSearch";
 import "./NewAppointmentPage.css";
 
 export function NewAppointmentPage() {
     const navigate = useNavigate();
+    const pageRef = useRef<HTMLElement>(null);
+    const actionsRef = useRef<HTMLElement>(null);
+
+    useEffect(() => {
+        const page = pageRef.current;
+        const actions = actionsRef.current;
+        if (!page || !actions) return;
+
+        const updateFooterSpace = () => {
+            page.style.setProperty("--selection-footer-height", `${actions.getBoundingClientRect().height}px`);
+        };
+        updateFooterSpace();
+        const observer = new ResizeObserver(updateFooterSpace);
+        observer.observe(actions);
+        return () => observer.disconnect();
+    }, []);
     const {
         selectedTemplates,
         setFields,
@@ -21,6 +39,8 @@ export function NewAppointmentPage() {
         setValues,
     } = useAppointment();
     const [templates, setTemplates] = useState<PdfTemplate[]>([]);
+    const [searchQuery, setSearchQuery] = useState("");
+    const searchInputRef = useRef<HTMLInputElement>(null);
     const [isLoadingTemplates, setIsLoadingTemplates] = useState(true);
     const [templatesError, setTemplatesError] = useState<string | null>(null);
     const [continueError, setContinueError] = useState<string | null>(null);
@@ -31,6 +51,7 @@ export function NewAppointmentPage() {
     const availableTemplates = templates.filter(
         (template) => !selectedTemplates.includes(template.id),
     );
+    const filteredTemplates = filterTemplates(availableTemplates, searchQuery);
     const selectedTemplateItems = templates.filter((template) =>
         selectedTemplates.includes(template.id),
     );
@@ -171,36 +192,10 @@ export function NewAppointmentPage() {
             setContinueError(null);
 
             const fields = await getPdfFields(selectedTemplates);
-            const fieldKeys = new Set(fields.map((field) => field.key));
 
             setFields(fields);
             setValues((currentValues) => {
-                const nextValues = { ...currentValues };
-                const hasCompanionAuthorization = fieldKeys.has(
-                    "companion_authorization",
-                );
-
-                if (!hasCompanionAuthorization) {
-                    delete nextValues.companion_authorization;
-                }
-
-                if (
-                    !hasCompanionAuthorization ||
-                    nextValues.companion_authorization !== "authorized" ||
-                    !fieldKeys.has("companion_name")
-                ) {
-                    delete nextValues.companion_name;
-                }
-
-                if (
-                    !hasCompanionAuthorization ||
-                    nextValues.companion_authorization !== "authorized" ||
-                    !fieldKeys.has("companion_relationship")
-                ) {
-                    delete nextValues.companion_relationship;
-                }
-
-                return nextValues;
+                return retainCompanionValues(currentValues, fields);
             });
             setSignatures((currentSignatures) =>
                 filterSignaturesForFields(currentSignatures, fields),
@@ -221,7 +216,7 @@ export function NewAppointmentPage() {
     }
 
     return (
-        <section className="appointment-flow-page new-appointment-page">
+        <section className="appointment-flow-page new-appointment-page" ref={pageRef}>
             <div className="appointment-flow-heading new-appointment-heading">
                 <h1>Novo atendimento</h1>
             </div>
@@ -266,89 +261,128 @@ export function NewAppointmentPage() {
                 {!isLoadingTemplates &&
                 !templatesError &&
                 templates.length > 0 ? (
-                    <div className="template-selection-grid">
-                        <section
-                            className="template-column"
-                            aria-labelledby="available-templates-title"
-                        >
-                            <div className="template-column-header">
-                                <h3 id="available-templates-title">
-                                    Termos disponíveis
-                                </h3>
-                                <span>
-                                    {getAvailableCountLabel(
-                                        availableTemplates.length,
-                                    )}
-                                </span>
-                            </div>
-
-                            <div className="template-list">
-                                {availableTemplates.map((template) =>
-                                    renderTemplateOption(template, "add"),
-                                )}
-                            </div>
-                        </section>
-
-                        <section
-                            className="template-column"
-                            aria-labelledby="selected-templates-title"
-                        >
-                            <div className="template-column-header">
-                                <h3 id="selected-templates-title">
-                                    Termos selecionados
-                                </h3>
-                                <span>
-                                    {getSelectedCountLabel(
-                                        selectedTemplateItems.length,
-                                    )}
-                                </span>
-                            </div>
-
-                            {selectedTemplateItems.length > 0 ? (
-                                <div className="template-list">
-                                    {selectedTemplateItems.map((template) =>
-                                        renderTemplateOption(
-                                            template,
-                                            "remove",
-                                        ),
-                                    )}
-                                </div>
-                            ) : (
-                                <div className="selected-templates-empty">
-                                    <strong>Nenhum termo selecionado</strong>
+                    <div className="template-selection-content">
+                        <div className="template-search">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <circle cx="10.5" cy="10.5" r="6.5" />
+                                <path d="m16 16 5 5" />
+                            </svg>
+                            <input
+                                aria-label="Buscar documentos"
+                                aria-controls="available-templates-list"
+                                ref={searchInputRef}
+                                type="search"
+                                placeholder="Buscar documentos..."
+                                value={searchQuery}
+                                onChange={(event) => setSearchQuery(event.target.value)}
+                            />
+                            {searchQuery ? (
+                                <button
+                                    aria-label="Limpar pesquisa"
+                                    type="button"
+                                    onClick={() => {
+                                        setSearchQuery("");
+                                        searchInputRef.current?.focus();
+                                    }}
+                                >
+                                    <span aria-hidden="true">×</span>
+                                </button>
+                            ) : null}
+                        </div>
+                        <div className="template-selection-grid">
+                            <section
+                                className="template-column"
+                                aria-labelledby="available-templates-title"
+                            >
+                                <div className="template-column-header">
+                                    <h3 id="available-templates-title">
+                                        Termos disponíveis
+                                    </h3>
                                     <span>
-                                        Selecione um termo na lista ao lado para
-                                        adicioná-lo ao atendimento.
+                                        {getAvailableCountLabel(
+                                            filteredTemplates.length,
+                                        )}
                                     </span>
                                 </div>
-                            )}
-                        </section>
+
+                                <div className="template-list" id="available-templates-list">
+                                    {filteredTemplates.map((template) =>
+                                        renderTemplateOption(template, "add"),
+                                    )}
+                                    {filteredTemplates.length === 0 ? (
+                                        <p className="template-status-message" role="status">
+                                            Nenhum documento encontrado
+                                        </p>
+                                    ) : null}
+                                </div>
+                            </section>
+
+                            <section
+                                className="template-column"
+                                aria-labelledby="selected-templates-title"
+                            >
+                                <div className="template-column-header">
+                                    <h3 id="selected-templates-title">
+                                        Termos selecionados
+                                    </h3>
+                                    <span>
+                                        {getSelectedCountLabel(
+                                            selectedTemplateItems.length,
+                                        )}
+                                    </span>
+                                </div>
+
+                                {selectedTemplateItems.length > 0 ? (
+                                    <div className="template-list">
+                                        {selectedTemplateItems.map((template) =>
+                                            renderTemplateOption(
+                                                template,
+                                                "remove",
+                                            ),
+                                        )}
+                                    </div>
+                                ) : (
+                                    <div className="selected-templates-empty">
+                                        <strong>Nenhum termo selecionado</strong>
+                                        <span>
+                                            Selecione um termo na lista ao lado para
+                                            adicioná-lo ao atendimento.
+                                        </span>
+                                    </div>
+                                )}
+                            </section>
+                        </div>
                     </div>
                 ) : null}
-
-                <button
-                    className="continue-button"
-                    disabled={
-                        selectedTemplates.length === 0 ||
-                        isLoadingTemplates ||
-                        Boolean(templatesError) ||
-                        isContinuing
-                    }
-                    onClick={handleContinue}
-                    type="button"
-                >
-                    {isContinuing ? (
-                        <>
-                            <LoadingSpinner /> Carregando...
-                        </>
-                    ) : (
-                        "Continuar"
-                    )}
-                </button>
-                {continueError ? (
-                    <ErrorMessage message={continueError} />
-                ) : null}
             </div>
+
+            <footer className="template-actions-footer" aria-label="Ações da seleção de documentos" ref={actionsRef}>
+                <div className="template-actions-content">
+                    {continueError ? <ErrorMessage message={continueError} /> : null}
+                    <div className="template-actions-row">
+                        <span className="template-actions-count" role="status">
+                            {selectedTemplates.length === 1
+                                ? "1 documento selecionado"
+                                : `${selectedTemplates.length} documentos selecionados`}
+                        </span>
+                        <button
+                            className="continue-button"
+                            disabled={
+                                selectedTemplates.length === 0 ||
+                                isLoadingTemplates ||
+                                Boolean(templatesError) ||
+                                isContinuing
+                            }
+                            onClick={handleContinue}
+                            type="button"
+                        >
+                            {isContinuing ? (
+                                <><LoadingSpinner /> Carregando...</>
+                            ) : "Continuar"}
+                        </button>
+                    </div>
+                </div>
+            </footer>
         </section>
     );
 }

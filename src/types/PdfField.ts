@@ -12,4 +12,7 @@ export interface PdfField {
     key: string;
     label: string;
     type?: PdfFieldType;
+    multiline?: boolean;
+    group?: string | null;
+    options?: string[] | null;
 }

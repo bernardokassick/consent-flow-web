@@ -123,3 +123,16 @@ export function displayDateToIsoDate(value: string): string {
 
     return `${year}-${month}-${day}`;
 }
+
+/** Keep decimal input editable; append the unit on blur rather than every keystroke. */
+export function formatMeasurementInput(value: string): string {
+    const normalized = value.replace(/[^0-9.,]/g, "").replace(/\./g, ",");
+    const [integer, ...decimals] = normalized.split(",");
+    return decimals.length ? `${integer},${decimals.join("")}` : integer;
+}
+
+export function formatMeasurement(value: string, unit: "Kg" | "m"): string {
+    const numeric = formatMeasurementInput(value);
+    if (!/\d/.test(numeric)) return "";
+    return `${numeric.replace(/,$/, "")}${unit}`;
+}

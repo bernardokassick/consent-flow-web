@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { decodeApiBlobError } from "../utils/apiError";
 import type { GeneratedDocuments } from "../types/GeneratedDocuments";
 import type { PdfField } from "../types/PdfField";
 import type { PdfTemplate } from "../types/PdfTemplate";
@@ -40,7 +41,7 @@ export async function getPdfFields(templates: string[]): Promise<PdfField[]> {
         templates,
     });
 
-    return response.data;
+    return [...new Map(response.data.map((field) => [field.key, field])).values()];
 }
 
 export async function createDocumentGeneration(
@@ -117,19 +118,17 @@ export async function previewPdf(
     fields: Record<string, string>,
     signal?: AbortSignal,
 ): Promise<Blob> {
-    const response = await api.post(
-        "/pdf/preview",
-        {
-            template,
-            fields,
-        },
-        {
-            responseType: "blob",
-            signal,
-        },
-    );
-
-    return response.data;
+    try {
+        const response = await api.post<Blob>(
+            "/pdf/preview",
+            { template, fields },
+            { responseType: "blob", signal },
+        );
+        return response.data;
+    } catch (error) {
+        await decodeApiBlobError(error);
+        throw error;
+    }
 }
 
 export async function getTemplatePreview(templateId: string): Promise<Blob> {
