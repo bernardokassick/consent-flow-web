@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 
 import { ErrorMessage } from "../../components/ErrorMessage/ErrorMessage";
 import { LoadingSpinner } from "../../components/LoadingSpinner/LoadingSpinner";
@@ -8,7 +8,7 @@ import { useAppointment } from "../../hooks/useAppointment";
 import { appPaths } from "../../routes/appPaths";
 import { createDocumentGeneration } from "../../services/pdfService";
 import { getApiErrorMessage } from "../../utils/apiError";
-import { filterSignaturesForFields } from "../../utils/signatures";
+import { generateAppointmentDocuments, getRequiredSignatureKeys } from "../../utils/signatures";
 import "./AppointmentSignaturePage.css";
 
 const signatureStepIds = {
@@ -55,7 +55,7 @@ export function AppointmentSignaturePage() {
         selectedTemplates.length > 0 && fields.length > 0;
 
     const fieldKeys = useMemo(
-        () => new Set(fields.map((field) => field.key)),
+        () => new Set(getRequiredSignatureKeys(fields)),
         [fields],
     );
 
@@ -183,14 +183,10 @@ export function AppointmentSignaturePage() {
             setIsGenerating(true);
             setError(null);
 
-            const payloadSignatures = filterSignaturesForFields(signatures, fields);
-
-            const generatedDocuments = await createDocumentGeneration(
-                selectedTemplates,
-                values,
-                payloadSignatures,
-                selectedDoctorId,
-            );
+            setGeneratedDocuments(null);
+            const generatedDocuments = await generateAppointmentDocuments({
+                templates: selectedTemplates, fields, values, signatures, doctorId: selectedDoctorId,
+            }, createDocumentGeneration);
             setGeneratedDocuments(generatedDocuments);
             navigate(appPaths.appointment.result);
         } catch (generateError) {
@@ -221,6 +217,10 @@ export function AppointmentSignaturePage() {
         }
 
         await generateDocuments();
+    }
+
+    if (hasAppointmentData && signatureSteps.length === 0) {
+        return <Navigate to={appPaths.appointment.review} replace />;
     }
 
     if (!hasAppointmentData || !currentStep) {

@@ -18,7 +18,8 @@ import {
     formatMeasurement,
     formatMeasurementInput,
 } from "../../utils/masks";
-import { getChoiceFields, selectChoiceValue } from "../../utils/choiceFields";
+import { getAnamneseFields, isAllergyDescriptionEnabled, retainAllergyValues } from "../../utils/allergyFields";
+import { getChoiceFields, getChoiceGroupLabel, selectChoiceValue } from "../../utils/choiceFields";
 import { getContractFields, isContractField } from "../../utils/contractFields";
 import { getVisibleFields, retainCompanionValues } from "../../utils/companionFields";
 import "./AppointmentFillPage.css";
@@ -166,6 +167,7 @@ function getFieldClassName(field: PdfField) {
         "patient_address",
         "patient_profession",
         "guardian_name",
+        "anamnese_allergies",
     ]);
 
     return fullWidthFields.has(field.key) || field.multiline || field.type === "SINGLE_CHOICE"
@@ -234,9 +236,7 @@ function groupFieldsBySection(fields: PdfField[]): AppointmentFieldSection[] {
         {
             kind: "default" as const,
             title: "Anamnese",
-            fields: renderableFields.filter((field) =>
-                field.key.startsWith("anamnese_"),
-            ),
+            fields: getAnamneseFields(renderableFields),
         },
         {
             kind: "default" as const,
@@ -462,7 +462,7 @@ export function AppointmentFillPage() {
         setValues((currentValues) => {
             const nextValues = selectChoiceValue(fields, currentValues, field, value);
 
-            return retainCompanionValues(nextValues, fields);
+            return retainAllergyValues(retainCompanionValues(nextValues, fields), fields);
         });
     }
 
@@ -518,7 +518,10 @@ export function AppointmentFillPage() {
 
     function renderField(field: PdfField) {
         const fieldType = field.key === "companion_name" ? "TEXT" : resolveFieldType(field);
-        const fieldLabel = field.key === "companion_name" ? "Nome do acompanhante" : field.label;
+        const fieldLabel = field.key === "companion_name" ? "Nome do acompanhante"
+            : field.key === "anamnese_allergies" ? "Quais alergias?" : field.label;
+        const isAllergyDescription = field.key === "anamnese_allergies";
+        const isDisabled = isAllergyDescription && !isAllergyDescriptionEnabled(fields, values);
         const measurementUnit = measurementUnits[field.key];
         const isRequiredField =
             requiredPatientFieldKeys.has(field.key) ||
@@ -547,9 +550,8 @@ export function AppointmentFillPage() {
                 (legacyChoice?.options ?? []).map((option) => ({ ...option, key: field.key }));
             if (!options.length) return null;
 
-            const question = field.group === "anamnese_care_setting"
-                ? "Tipo de atendimento"
-                : field.group ?? legacyChoice?.question ?? field.label;
+            const question = getChoiceGroupLabel(field)
+                ?? field.group ?? legacyChoice?.question ?? field.label;
             const isRequiredChoice = field.key === companionAuthorizationKey;
 
             return (
@@ -604,8 +606,9 @@ export function AppointmentFillPage() {
                         </label>
                         <textarea
                             id={`appointment-field-${field.key}`}
+                            disabled={isDisabled}
                             rows={4}
-                            value={values[field.key] ?? ""}
+                            value={isDisabled ? "" : values[field.key] ?? ""}
                             onChange={(event) =>
                                 updateFieldValue(field.key, event.target.value)
                             }
@@ -621,7 +624,7 @@ export function AppointmentFillPage() {
                                 : undefined
                         }
                         onChange={(value) => updateFieldValue(field.key, value)}
-                        value={values[field.key] ?? ""}
+                        value={isDisabled ? "" : values[field.key] ?? ""}
                     />
                 ) : (
                     <>
@@ -637,6 +640,7 @@ export function AppointmentFillPage() {
                             ) : null}
                         </label>
                         <input
+                            disabled={isDisabled}
                             aria-describedby={fieldError ? errorId : undefined}
                             aria-invalid={Boolean(fieldError)}
                             autoComplete={getAutoComplete(fieldType)}
@@ -659,7 +663,7 @@ export function AppointmentFillPage() {
                                 )
                             }
                             type={getInputType(fieldType)}
-                            value={values[field.key] ?? ""}
+                            value={isDisabled ? "" : values[field.key] ?? ""}
                         />
                         {fieldError ? (
                             <p className="appointment-field-error" id={errorId}>

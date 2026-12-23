@@ -29,3 +29,12 @@ export function selectChoiceValue(
     nextValues[key] = value;
     return nextValues;
 }
+
+const choiceGroupLabels: Record<string, string | undefined> = {
+    anamnese_care_setting: "Tipo de atendimento",
+    anamnese_allergy: "Possui alergias?",
+};
+
+export function getChoiceGroupLabel(field: PdfField): string | undefined {
+    return field.group ? choiceGroupLabels[field.group] : undefined;
+}

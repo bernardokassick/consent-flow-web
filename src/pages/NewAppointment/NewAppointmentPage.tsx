@@ -9,6 +9,7 @@ import { getPdfFields, getPdfTemplates } from "../../services/pdfService";
 import type { PdfTemplate } from "../../types/PdfTemplate";
 import { getApiErrorMessage, isRequestCanceled } from "../../utils/apiError";
 import { filterSignaturesForFields } from "../../utils/signatures";
+import { retainAllergyValues } from "../../utils/allergyFields";
 import { retainCompanionValues } from "../../utils/companionFields";
 import { filterTemplates } from "../../utils/templateSearch";
 import "./NewAppointmentPage.css";
@@ -195,7 +196,7 @@ export function NewAppointmentPage() {
 
             setFields(fields);
             setValues((currentValues) => {
-                return retainCompanionValues(currentValues, fields);
+                return retainAllergyValues(retainCompanionValues(currentValues, fields), fields);
             });
             setSignatures((currentSignatures) =>
                 filterSignaturesForFields(currentSignatures, fields),

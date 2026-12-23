@@ -6,11 +6,13 @@ import { LoadingSpinner } from "../../components/LoadingSpinner/LoadingSpinner";
 import { useAppointment } from "../../hooks/useAppointment";
 import { appPaths } from "../../routes/appPaths";
 import {
+    createDocumentGeneration,
     getPdfTemplates,
     previewPdf,
 } from "../../services/pdfService";
 import type { PdfTemplate } from "../../types/PdfTemplate";
 import { getApiErrorMessage, isRequestCanceled } from "../../utils/apiError";
+import { generateAppointmentDocuments, getRequiredSignatureKeys } from "../../utils/signatures";
 import { getContractFields } from "../../utils/contractFields";
 import "./AppointmentReviewPage.css";
 
@@ -22,7 +24,11 @@ const companionReviewFields = [
 
 export function AppointmentReviewPage() {
     const navigate = useNavigate();
-    const { fields, selectedTemplates, values } = useAppointment();
+    const { fields, selectedTemplates, values, signatures, selectedDoctorId, setGeneratedDocuments } = useAppointment();
+    const [isGenerating, setIsGenerating] = useState(false);
+    const [generationError, setGenerationError] = useState<string | null>(null);
+    const generatingRef = useRef(false);
+    const requiresSignatures = getRequiredSignatureKeys(fields).length > 0;
     const [templates, setTemplates] = useState<PdfTemplate[]>([]);
     const [selectedPreviewTemplate, setSelectedPreviewTemplate] = useState<
         string | null
@@ -204,6 +210,31 @@ export function AppointmentReviewPage() {
     );
 
 
+    async function handleContinue() {
+        if (!hasAppointmentData || !previewUrl || isLoadingPreview || previewError || generatingRef.current) return;
+        if (requiresSignatures) {
+            navigate(appPaths.appointment.signature);
+            return;
+        }
+        generatingRef.current = true;
+        setIsGenerating(true);
+        setGenerationError(null);
+        setGeneratedDocuments(null);
+        try {
+            const generated = await generateAppointmentDocuments({
+                templates: selectedTemplates, fields, values, signatures, doctorId: selectedDoctorId,
+            }, createDocumentGeneration);
+            setGeneratedDocuments(generated);
+            navigate(appPaths.appointment.result);
+        } catch (error) {
+            setGenerationError(getApiErrorMessage(error, "Não foi possível gerar os documentos. Tente novamente."));
+        } finally {
+            generatingRef.current = false;
+            setIsGenerating(false);
+        }
+    }
+
+
     if (!hasAppointmentData) {
         return (
             <section className="appointment-review-page">
@@ -227,8 +258,9 @@ export function AppointmentReviewPage() {
                 <span>Revisão dos documentos</span>
                 <h1>Revise os termos</h1>
                 <p>
-                    Confira os documentos selecionados antes de seguir para a
-                    assinatura do paciente.
+                    {requiresSignatures
+                        ? "Confira os documentos selecionados antes de seguir para a assinatura do paciente."
+                        : "Confira os documentos selecionados antes de gerar os arquivos para entrega."}
                 </p>
             </div>
 
@@ -346,7 +378,7 @@ export function AppointmentReviewPage() {
                     ) : null}
 
                     <div className="review-info-message">
-                        Leia todos os termos antes de seguir para a assinatura.
+                        {requiresSignatures ? "Leia todos os termos antes de seguir para a assinatura." : "Confira todos os documentos antes de gerar os arquivos."}
                     </div>
                 </aside>
 
@@ -412,9 +444,11 @@ export function AppointmentReviewPage() {
                         ) : null}
                     </div>
 
+                    {generationError ? <ErrorMessage message={generationError} /> : null}
                     <div className="appointment-review-actions">
                         <button
                             className="review-secondary-button"
+                            disabled={isGenerating}
                             onClick={() => navigate(appPaths.appointment.fill)}
                             type="button"
                         >
@@ -422,11 +456,12 @@ export function AppointmentReviewPage() {
                         </button>
                         <button
                             className="review-primary-button"
-                            disabled={!previewUrl}
-                            onClick={() => navigate(appPaths.appointment.signature)}
+                            disabled={!previewUrl || isLoadingPreview || Boolean(previewError) || isGenerating}
+                            onClick={handleContinue}
                             type="button"
                         >
-                            Seguir para assinatura
+                            {isGenerating ? <><LoadingSpinner /> Gerando documentos...</>
+                                : requiresSignatures ? "Seguir para assinatura" : "Gerar documentos"}
                         </button>
                     </div>
                 </div>
